@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         YouTube PiP + lecture en arrière-plan
 // @namespace    yt-pip
-// @version      2.0
+// @version      3.0
 // @description  Ajoute un bouton « PiP » sur les vidéos YouTube et empêche la lecture de se mettre en pause quand tu quittes Safari.
 // @match        *://*.youtube.com/*
 // @exclude      *://music.youtube.com/*
 // @run-at       document-start
-// @inject-into  page
+// @inject-into  content
 // @grant        none
 // @noframes
 // ==/UserScript==
@@ -16,43 +16,82 @@
 
   const LOG = '[PiP]';
 
+  // NB : le script tourne dans le contexte « content » de l'app Userscripts.
+  // En mode « page », l'app injecte le code via script.textContent = '…', ce que la
+  // politique Trusted Types de m.youtube.com refuse : le script ne s'exécutait jamais.
+
   // ---------------------------------------------------------------
   // 1. La page reste « visible » pour YouTube
   //    (sinon il met la vidéo en pause quand tu changes d'app ou verrouilles l'écran)
   // ---------------------------------------------------------------
-  const valeurs = {
-    hidden: false,
-    webkitHidden: false,
-    visibilityState: 'visible',
-    webkitVisibilityState: 'visible',
-  };
-  for (const [cle, valeur] of Object.entries(valeurs)) {
-    for (const cible of [Document.prototype, document]) {
-      try {
-        Object.defineProperty(cible, cle, { get: () => valeur, configurable: true, enumerable: true });
-      } catch (e) { /* propriété non redéfinissable : on continue */ }
-    }
-  }
+  // a) Les événements de visibilité n'atteignent jamais YouTube. Le DOM est partagé entre
+  //    les contextes : un écouteur posé en premier sur window (capture) les arrête pour tous.
   const bloquer = (e) => e.stopImmediatePropagation();
   for (const evt of ['visibilitychange', 'webkitvisibilitychange']) {
-    // window en capture = premier écouteur atteint : YouTube ne voit jamais l'événement
     window.addEventListener(evt, bloquer, true);
     document.addEventListener(evt, bloquer, true);
   }
 
-  // ---------------------------------------------------------------
-  // 2. Autoriser le PiP sur la vidéo (retire disablePictureInPicture)
-  // ---------------------------------------------------------------
-  try {
-    const desc = Object.getOwnPropertyDescriptor(HTMLVideoElement.prototype, 'disablePictureInPicture');
-    Object.defineProperty(HTMLVideoElement.prototype, 'disablePictureInPicture', {
-      configurable: true,
-      enumerable: desc ? desc.enumerable : true,
-      get() { return false; },
-      set() { if (desc && desc.set) desc.set.call(this, false); }, // toute tentative de l'activer est ignorée
-    });
-  } catch (e) { /* propriété non redéfinissable */ }
+  // b) document.hidden / visibilityState et disablePictureInPicture doivent être modifiés
+  //    dans le contexte de la page : petit script injecté avec le nonce de YouTube et une
+  //    politique Trusted Types (sans innerHTML).
+  function codePage() {
+    const valeurs = { hidden: false, webkitHidden: false, visibilityState: 'visible', webkitVisibilityState: 'visible' };
+    for (const [cle, valeur] of Object.entries(valeurs)) {
+      for (const cible of [Document.prototype, document]) {
+        try { Object.defineProperty(cible, cle, { get: () => valeur, configurable: true, enumerable: true }); } catch (e) { /* ignoré */ }
+      }
+    }
+    const bloquerPage = (e) => e.stopImmediatePropagation();
+    for (const evt of ['visibilitychange', 'webkitvisibilitychange']) {
+      window.addEventListener(evt, bloquerPage, true);
+      document.addEventListener(evt, bloquerPage, true);
+    }
+    try {
+      const desc = Object.getOwnPropertyDescriptor(HTMLVideoElement.prototype, 'disablePictureInPicture');
+      Object.defineProperty(HTMLVideoElement.prototype, 'disablePictureInPicture', {
+        configurable: true,
+        enumerable: desc ? desc.enumerable : true,
+        get() { return false; },
+        set() { if (desc && desc.set) desc.set.call(this, false); }, // toute tentative de l'activer est ignorée
+      });
+    } catch (e) { /* ignoré */ }
+    document.documentElement.dataset.ytPipPage = '1';
+  }
 
+  let pageInjectee = false;
+  function injecterDansLaPage() {
+    if (pageInjectee) return true;
+    if (document.documentElement && document.documentElement.dataset.ytPipPage === '1') return (pageInjectee = true);
+    const avecNonce = document.querySelector('script[nonce]');
+    const nonce = avecNonce && (avecNonce.nonce || avecNonce.getAttribute('nonce'));
+    if (!nonce && document.readyState === 'loading') return false; // on attend le 1er script de YouTube
+    pageInjectee = true;
+    try {
+      const code = '(' + codePage.toString() + ')();';
+      let texte = code;
+      if (window.trustedTypes && typeof window.trustedTypes.createPolicy === 'function') {
+        texte = window.trustedTypes.createPolicy('yt-pip-userscript', { createScript: (x) => x }).createScript(code);
+      }
+      const s = document.createElement('script');
+      if (nonce) s.nonce = nonce;
+      s.textContent = texte;
+      (document.head || document.documentElement).appendChild(s);
+      s.remove();
+    } catch (e) {
+      console.info(LOG, 'injection dans la page impossible (les événements restent bloqués) :', e && e.message);
+    }
+    return true;
+  }
+  if (!injecterDansLaPage()) {
+    const attenteNonce = new MutationObserver(() => { if (injecterDansLaPage()) attenteNonce.disconnect(); });
+    attenteNonce.observe(document, { childList: true, subtree: true });
+    document.addEventListener('DOMContentLoaded', () => { injecterDansLaPage(); attenteNonce.disconnect(); }, { once: true });
+  }
+
+  // ---------------------------------------------------------------
+  // 2. Autoriser le PiP sur la vidéo (retire l'attribut disablepictureinpicture)
+  // ---------------------------------------------------------------
   function autoriserPip(v) {
     if (!v) return;
     if (v.hasAttribute('disablepictureinpicture')) v.removeAttribute('disablepictureinpicture');

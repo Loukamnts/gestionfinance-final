@@ -18,6 +18,35 @@ const ID2 = 'jNQXAC9IVRw';
 const ID3 = 'aqz-KE-bpKQ'; // réponse volontairement lente (test de course SPA)
 const CATEGORIES = ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'preview', 'music_offtopic', 'filler'];
 const SONDE_TT = 'TrustedHTML';
+// Les trois politiques CSP réellement envoyées par m.youtube.com (relevées le 09/12/2026)
+const NONCE = 'n0nceSimuleYT';
+const CSP_YOUTUBE = [
+  "script-src 'unsafe-eval' 'self' 'unsafe-inline' https://*.youtube.com https://*.google.com https://*.gstatic.com",
+  "require-trusted-types-for 'script'",
+  `base-uri 'self';object-src 'self';script-src 'nonce-${NONCE}' 'unsafe-inline' 'strict-dynamic' https: http: 'unsafe-eval'`,
+].join(', ');
+
+// Injection fidèle à l'app Userscripts (src/ext/content-scripts/entry-userscripts.js) :
+//  - « page » : <script> dont le textContent reçoit le code, dans un shadow root fermé ;
+//  - « content » (défaut si @grant ≠ none, ou repli de « auto ») : exécuté directement.
+//    (Playwright n'expose pas les mondes isolés : le code « content » tourne ici dans la page.)
+function injectionUserscripts(source) {
+  const m = source.match(/^\/\/\s*@inject-into\s+(\S+)/m);
+  const mode = m ? m[1] : 'auto';
+  if (mode !== 'page') return source;
+  return `(() => {
+    try {
+      const div = document.createElement('div');
+      const racine = div.attachShadow({ mode: 'closed' });
+      const tag = document.createElement('script');
+      tag.textContent = ${JSON.stringify(source)};
+      racine.append(tag);
+      (document.body || document.head || document.documentElement).append(div);
+    } catch (e) {
+      console.error('[Userscripts] injection « page » impossible : ' + e.message);
+    }
+  })();`;
+}
 const prefixe = (id) => crypto.createHash('sha256').update(id).digest('hex').slice(0, 4);
 
 const SEGMENTS = {
@@ -142,7 +171,7 @@ ${manifestHref ? `<link rel="manifest" href="${manifestHref}">` : ''}
   </div>
 </div>
 <div class="contenu">Titre de la vidéo simulée</div>
-<script>
+<script nonce="${NONCE}">
   // Fausse vidéo de 40 s (WAV silencieux généré localement)
   (function () {
     const freq = 8000, secondes = 40, n = freq * secondes;
@@ -254,7 +283,7 @@ async function nouveauContexte(browser, { gm = true, manifest = null, scripts = 
     if (!r) { journal.externes.push(u); return route.abort(); }
     const headers = {};
     if (r.cors) headers['Access-Control-Allow-Origin'] = '*';
-    if (r.html) headers['Content-Security-Policy'] = "require-trusted-types-for 'script'";
+    if (r.html) headers['Content-Security-Policy'] = CSP_YOUTUBE;
     return route.fulfill({ status: r.status, contentType: r.type, headers, body: r.corps });
   });
   await context.exposeFunction('__gmRequete', async (u) => {
@@ -265,7 +294,7 @@ async function nouveauContexte(browser, { gm = true, manifest = null, scripts = 
   });
   await context.addInitScript(ESPION);
   if (gm) await context.addInitScript(FAUX_GM);
-  for (const s of scripts) await context.addInitScript(s);
+  for (const s of scripts) await context.addInitScript(injectionUserscripts(s));
   const page = await context.newPage();
   page.on('pageerror', (e) => journal.erreurs.push(String(e)));
   page.on('console', (m) => {
@@ -506,6 +535,10 @@ async function testsPip(browser) {
   });
   verifier(vis.hidden === false && vis.state === 'visible' && vis.webkitHidden === false, 'document.hidden = false / visibilityState = visible', vis);
   verifier(vis.recus === 0, 'visibilitychange bloqué avant d’atteindre YouTube', vis);
+  verifier((await page.evaluate(() => document.documentElement.dataset.ytPipPage)) === '1',
+    'partie « page » injectée malgré la CSP stricte (nonce + Trusted Types)');
+  verifier((await page.evaluate(() => window.__violations.length)) === 0, 'aucune violation CSP / Trusted Types',
+    await page.evaluate(() => window.__violations));
 
   verifier(await attendre(page, () => !document.querySelector('video').hasAttribute('disablepictureinpicture'), null, 1000),
     'attribut disablepictureinpicture retiré');
