@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Programme découverte</title>
+<meta name="claude:search" content="Un programme du jour qui propose cinq chaînes YouTube à découvrir, tirées d'un catalogue varié loin des habitudes. On règle la distance (proche, un peu à côté, très loin), on note chaque chaîne, et les goûts orientent les tirages suivants. Mise en page de magazine télé, bandeau jaune et grille de programmes.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday : un outil perso, direct, un peu fun
+   IDEA la grille d'un magazine télé : « ce soir, sur vos écrans »
+   PICTURE la grille du jour elle-même : 5 chaînes en grandes lignes de programme
+   COLOUR bandeau jaune magazine #ffd400, encre noire, bleu #1d3fcc pour agir, rouge sourd pour refuser
+   TYPE Archivo 800 pour les titres, Archivo 400 pour le texte
+   LAYOUT bandeau titre + réglages en haut, grille pleine largeur dessous ; mobile : une colonne */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121212);--ink:light-dark(#111111,#f1f1f1);--soft:light-dark(#5a5a5a,#a9a9a9);--rule:light-dark(#e2e2e2,#2c2c2c);--panel:light-dark(#f6f6f2,#1b1b1b);--blue:light-dark(#1d3fcc,#8aa2ff);--no:light-dark(#9b2c2c,#ff9c9c);--yel:#ffd400}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(22px,4vw,48px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+header{background:var(--yel);color:#111}
+header .wrap{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px 32px;align-items:end}
+h1{font-weight:800;font-size:clamp(34px,6vw,52px);line-height:1.05;letter-spacing:-.02em;margin:0;text-wrap:balance}
+.date{font-weight:600;margin:6px 0 0}
+.lede{margin:10px 0 0;max-width:60ch}
+.ctrl{display:grid;gap:10px;justify-items:start}
+.seg{display:flex;flex-wrap:wrap;border:2px solid #111;border-radius:999px;overflow:hidden}
+.seg button{font:600 15px Archivo,sans-serif;min-height:44px;padding:0 16px;border:0;background:transparent;color:#111;cursor:pointer}
+.seg button+button{border-left:2px solid #111}
+.seg button[aria-pressed=true]{background:#111;color:var(--yel)}
+.chk{display:flex;align-items:center;gap:8px;font-weight:600;min-height:44px;cursor:pointer}
+.chk input{width:20px;height:20px;accent-color:#111}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.grid{list-style:none;margin:0;padding:0}
+.row{display:grid;grid-template-columns:13em minmax(0,1fr) auto;gap:8px 28px;align-items:center;padding:22px 0;border-bottom:1px solid var(--rule)}
+.row:first-child{border-top:3px solid var(--ink)}
+.cat{font-weight:800;font-size:17px;line-height:1.2}
+.dist{display:block;font-weight:400;font-size:13px;color:var(--soft);margin-top:4px}
+.name{font-weight:800;font-size:clamp(24px,3.2vw,32px);line-height:1.1;letter-spacing:-.01em;margin:0}
+.pitch{margin:4px 0 0;color:var(--soft)}
+.lang{font-size:13px;font-weight:600;color:var(--ink);background:var(--panel);border:1px solid var(--rule);border-radius:4px;padding:1px 6px;margin-left:6px;white-space:nowrap;vertical-align:middle}
+.acts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.btn{font:600 15px Archivo,sans-serif;min-height:44px;padding:0 16px;border-radius:999px;border:2px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;text-decoration:none;white-space:nowrap}
+.btn.go{background:var(--blue);border-color:var(--blue);color:#fff}
+:root[data-theme=dark] .btn.go{color:#111}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .btn.go{color:#111}}
+.btn.no{border-color:var(--no);color:var(--no)}
+.btn:hover{transform:translateY(-1px)}
+.row.done{opacity:.45}
+.row.done .acts .btn:not(.go){display:none}
+.more{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-top:22px}
+.more p{margin:0;color:var(--soft)}
+.low{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:32px;background:var(--panel)}
+h2{font-weight:800;font-size:24px;line-height:1.1;margin:0 0 12px}
+.mine{list-style:none;margin:0;padding:0;columns:2 14em;column-gap:24px}
+.mine li{break-inside:avoid;padding:6px 0;border-bottom:1px solid var(--rule)}
+.mine a{color:var(--blue);font-weight:600}
+.mine small{color:var(--soft);font-size:13px}
+.empty{color:var(--soft);margin:0}
+.how{margin:0;padding-left:1.2em}
+.how li{margin-bottom:8px}
+.reset{margin-top:14px;font:600 14px Archivo,sans-serif;background:none;border:0;color:var(--soft);text-decoration:underline;cursor:pointer;min-height:44px;padding:0}
+.toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;max-width:calc(100% - 32px);opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.on{opacity:1}
+@media(prefers-reduced-motion:reduce){.toast{transition:none}.btn:hover{transform:none}}
+@media(max-width:820px){.row{grid-template-columns:minmax(0,1fr)}.acts{justify-content:flex-start}.low{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){header .wrap{grid-template-columns:minmax(0,1fr)}.seg button{padding:0 12px;font-size:14px}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+  <div>
+    <h1>Ce soir, autre chose que d'habitude</h1>
+    <p class="date" id="date"></p>
+    <p class="lede">Cinq chaînes tirées au hasard dans un catalogue varié. Tu les notes, et les tirages suivants s'adaptent à tes goûts.</p>
+  </div>
+  <div class="ctrl">
+    <div class="seg" role="group" aria-label="Distance avec tes habitudes">
+      <button type="button" id="d1" data-mode="1">Proche</button>
+      <button type="button" id="d2" data-mode="2">Un peu à côté</button>
+      <button type="button" id="d3" data-mode="3">Très loin</button>
+    </div>
+    <label class="chk"><input type="checkbox" id="fr"> Chaînes en français seulement</label>
+  </div>
+</div></header>
+
+<main>
+  <section class="band"><div class="wrap">
+    <ol class="grid" id="grid" aria-live="polite"></ol>
+    <div class="more">
+      <p id="left"></p>
+      <button type="button" class="btn" id="again">Encore 5 chaînes</button>
+    </div>
+  </div></section>
+
+  <section class="band low"><div class="wrap" style="display:contents">
+    <div>
+      <h2 id="mineTitle">Mes découvertes</h2>
+      <ul class="mine" id="mine"></ul>
+      <p class="empty" id="mineEmpty">Les chaînes que tu marques « J'aime » arrivent ici.</p>
+    </div>
+    <div>
+      <h2>Pour que ça change aussi la TV et le téléphone</h2>
+      <ol class="how">
+        <li>Une chaîne te plaît : ouvre-la, regarde une vidéo en entier, <strong>abonne-toi</strong>.</li>
+        <li>Vise <strong>3 nouvelles chaînes par semaine</strong>. C'est ce mélange qui force YouTube à varier ton accueil, sur tous les écrans.</li>
+        <li>Tu gardes Wankil et le jeu vidéo : ils prendront simplement moins de place.</li>
+      </ol>
+      <button type="button" class="reset" id="reset">Tout remettre à zéro</button>
+    </div>
+  </div></section>
+</main>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+{
+// Catalogue. d = distance avec le jeu vidéo : 1 proche, 2 un peu à côté, 3 très loin.
+const C = [
+  ['Jeu vidéo, autrement',1,[
+    ["Game Maker's Toolkit",'en','Pourquoi certains jeux sont si bien conçus : le game design décortiqué.'],
+    ['Summoning Salt','en',"L'histoire des records de speedrun, racontée comme un thriller."],
+    ['Noclip','en','Documentaires tournés dans les studios qui font les jeux.'],
+    ['Game Next Door','fr',"L'histoire et les coulisses du jeu vidéo, en vulgarisation."],
+    ['Gaming Historian','en',"L'histoire des consoles et des jeux, sources à l'appui."],
+    ['Digital Foundry','en','La technique des jeux : graphismes, moteurs, performances.'],
+    ['Modern Vintage Gamer','en','Vieilles consoles, émulation et secrets techniques.'],
+    ['Bazar du Grenier','fr','Objets rétro, collections et bizarreries.'],
+  ]],
+  ['Tech et internet',2,[
+    ['Micode','fr',"Histoires vraies de hackers et d'arnaques sur internet."],
+    ['Underscore_','fr','Émission tech, détendue, avec des invités.'],
+    ['Michael Reeves','en','Robots absurdes et inventions qui tournent mal.'],
+    ['Linus Tech Tips','en','Matériel PC, tests et montages.'],
+  ]],
+  ['Sciences',2,[
+    ['Mark Rober','en','Ingénierie spectaculaire et expériences géantes.'],
+    ['Veritasium','en','Sciences et ingénierie, des questions qui surprennent.'],
+    ['Kurzgesagt','en','Sciences et grandes questions, en animation.'],
+    ['ScienceEtonnante','fr','Physique et sciences expliquées clairement.'],
+    ['Dirty Biology','fr','Biologie et évolution, avec beaucoup d’humour.'],
+    ['e-penser','fr',"Vulgarisation scientifique, de l'espace au quotidien."],
+    ['Scilabus','fr','Expériences et sciences du quotidien.'],
+    ['Astronogeek','fr','Astronomie et espace.'],
+    ['3Blue1Brown','en','Les maths rendues visuelles et belles.'],
+    ['Micmaths','fr','Mathématiques étonnantes et casse-tête.'],
+  ]],
+  ['Fabriquer',2,[
+    ['Primitive Technology','muet','Un homme construit tout à mains nues dans la forêt, sans un mot.'],
+    ['Colin Furze','en','Inventions folles construites dans un garage.'],
+    ['Simone Giertz','en','Inventions drôles et objets fabriqués maison.'],
+    ['This Old Tony','en',"Usinage et atelier, avec beaucoup d'humour."],
+  ]],
+  ['Cinéma',2,[
+    ['Le Fossoyeur de Films','fr','Critiques et analyses de films.'],
+    ['Le Ciné-club de M. Bobine','fr','Analyses de films et de réalisateurs.'],
+    ['Every Frame a Painting','en','Le langage du cinéma en vidéos-essais.'],
+  ]],
+  ['Humour',2,[
+    ['Palmashow','fr','Sketchs et parodies.'],
+    ['Studio Bagel','fr','Sketchs et fictions courtes.'],
+    ['Les Kassos','fr','Héros de dessins animés en version trash.'],
+  ]],
+  ['Histoire',3,[
+    ['OverSimplified','en','Guerres et révolutions en dessin animé, très drôle.'],
+    ['Nota Bene','fr',"L'histoire racontée, de l'Antiquité à nos jours."],
+    ["C'est une autre histoire",'fr',"Histoire, mythologie et histoire de l'art."],
+    ['Histony','fr',"L'histoire, et comment on l'écrit."],
+    ['Historia Civilis','en','La Rome antique, en animation sobre.'],
+  ]],
+  ['Idées et esprit critique',3,[
+    ['Monsieur Phi','fr','Philosophie et expériences de pensée.'],
+    ['Hygiène Mentale','fr','Esprit critique et méthode scientifique.'],
+    ['La Tronche en Biais','fr','Démêler le vrai du faux.'],
+  ]],
+  ['Le monde',3,[
+    ['Le Dessous des cartes','fr','Géopolitique expliquée avec des cartes.'],
+    ['HugoDécrypte','fr',"L'actualité expliquée simplement."],
+    ['Johnny Harris','en','Reportages et géopolitique, cartes à l’appui.'],
+    ['Wendover Productions','en','Comment marchent les transports et la logistique.'],
+    ['Stupid Economics','fr',"L'économie expliquée avec humour."],
+    ['Heu?reka','fr','Économie et finance expliquées.'],
+  ]],
+  ['Cuisine',3,[
+    ['Babish Culinary Universe','en','Recettes vues dans les films et les séries.'],
+    ['Joshua Weissman','en','Recettes maison qui battent le fast-food.'],
+    ['Hervé Cuisine','fr','Recettes simples, pas à pas.'],
+    ['Chef Jean-Pierre','en','Un chef français à l’ancienne, très généreux.'],
+    ['J. Kenji López-Alt','en','La cuisine expliquée par la science.'],
+  ]],
+  ['Musique',3,[
+    ['COLORSxSTUDIOS','en',"Lives d'artistes du monde entier, sur fond uni."],
+    ['NPR Music Tiny Desk','en','Concerts acoustiques derrière un bureau.'],
+    ['Rick Beato','en','Pourquoi cette chanson est géniale : théorie musicale.'],
+    ['Adam Neely','en','Théorie musicale et curiosités.'],
+    ['ARTE Concert','fr','Concerts filmés, tous styles.'],
+    ['Pomplamoose','en','Reprises inventives en écran partagé.'],
+  ]],
+  ['Nature et aventure',3,[
+    ['Inoxtag','fr',"Défis et aventures, jusqu'à l'Everest."],
+    ['BBC Earth','en','Extraits de grands documentaires animaliers.'],
+    ['Bruno Maltor','fr','Voyages autour du monde.'],
+    ['Brave Wilderness','en','Animaux sauvages, vus de très près.'],
+  ]],
+];
+const ALL = C.flatMap(([cat,d,list]) => list.map(([n,l,p]) => ({id:n.toLowerCase(),n,l,p,cat,d})));
+const DIST = {1:'Proche du jeu vidéo',2:'Un peu à côté',3:'Très loin de tes habitudes'};
+const MIX = {1:{1:3,2:1,3:0.15},2:{1:1,2:3,3:1},3:{1:0,2:1,3:3}};
+const LEFT = {fr:'',en:'en anglais',muet:'sans paroles'};
+
+const KEY = 'decouverte-youtube-v1';
+let S = {mode:2, fr:false, roll:0, rollDay:'', likes:{}, nope:{}, known:{}};
+try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+
+const d = new Date();
+const today = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+if (S.rollDay !== today) { S.roll = 0; S.rollDay = today; save(); }
+document.getElementById('date').textContent = d.toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const url = (n) => 'https://www.youtube.com/results?search_query=' + encodeURIComponent(n) + '&sp=EgIQAg%253D%253D';
+
+function rng(seedText) {
+  let s = 0;
+  for (const ch of seedText) s = (s * 31 + ch.charCodeAt(0)) % 2147483647;
+  s = s || 1;
+  return () => (s = s * 16807 % 2147483647) / 2147483647;
+}
+// Poids d'une catégorie selon tes notes : chaque « J'aime » la renforce, chaque « Pas pour moi » l'affaiblit.
+function catWeight(cat) {
+  let w = 1;
+  for (const id in S.likes) if (S.likes[id] === cat) w += 0.6;
+  for (const id in S.nope) if (S.nope[id] === cat) w -= 0.35;
+  return Math.max(0.15, w);
+}
+function pool() {
+  return ALL.filter((c) => !S.likes[c.id] && !S.nope[c.id] && !S.known[c.id] && (!S.fr || c.l !== 'en'));
+}
+function pick() {
+  const r = rng(today + '|' + S.mode + '|' + S.roll + '|' + (S.fr ? 'fr' : ''));
+  const left = pool();
+  const out = [], usedCat = new Set();
+  while (out.length < 5) {
+    let cands = left.filter((c) => !usedCat.has(c.cat) && MIX[S.mode][c.d] > 0 && !out.includes(c));
+    if (!cands.length) cands = left.filter((c) => !out.includes(c) && MIX[S.mode][c.d] > 0);
+    if (!cands.length) break;
+    const ws = cands.map((c) => MIX[S.mode][c.d] * catWeight(c.cat));
+    let x = r() * ws.reduce((a, b) => a + b, 0), i = 0;
+    while (i < cands.length - 1 && (x -= ws[i]) > 0) i++;
+    out.push(cands[i]); usedCat.add(cands[i].cat);
+  }
+  return out;
+}
+
+let shown = [];
+function render(repick) {
+  if (repick !== false) shown = pick();
+  for (const b of document.querySelectorAll('.seg button')) b.setAttribute('aria-pressed', String(+b.dataset.mode === S.mode));
+  document.getElementById('fr').checked = S.fr;
+  const g = document.getElementById('grid');
+  g.innerHTML = shown.length ? shown.map((c) => {
+    const done = S.likes[c.id] || S.nope[c.id] || S.known[c.id];
+    const tag = LEFT[c.l] ? `<span class="lang">${LEFT[c.l]}</span>` : '';
+    return `<li class="row${done ? ' done' : ''}" data-id="${esc(c.id)}">
+      <div class="cat">${esc(c.cat)}<span class="dist">${DIST[c.d]}</span></div>
+      <div><p class="name">${esc(c.n)}${tag}</p><p class="pitch">${esc(c.p)}</p></div>
+      <div class="acts">
+        <a class="btn go" href="${esc(url(c.n))}" target="_blank" rel="noopener">Voir sur YouTube</a>
+        <button type="button" class="btn" data-a="like">J'aime</button>
+        <button type="button" class="btn" data-a="known">Je connais</button>
+        <button type="button" class="btn no" data-a="nope">Pas pour moi</button>
+      </div></li>`;
+  }).join('') : '<li class="row"><p class="empty">Tu as fait le tour de cette sélection. Change la distance, ou décoche « français seulement ».</p></li>';
+  const n = pool().length;
+  document.getElementById('left').textContent = `${n} chaîne${n > 1 ? 's' : ''} encore à découvrir dans le catalogue.`;
+  const likes = Object.keys(S.likes);
+  document.getElementById('mineTitle').textContent = likes.length ? `Mes découvertes (${likes.length})` : 'Mes découvertes';
+  document.getElementById('mineEmpty').hidden = likes.length > 0;
+  document.getElementById('mine').innerHTML = likes.map((id) => {
+    const c = ALL.find((x) => x.id === id);
+    return c ? `<li><a href="${esc(url(c.n))}" target="_blank" rel="noopener">${esc(c.n)}</a> <small>${esc(c.cat)}</small></li>` : '';
+  }).join('');
+}
+
+let tt;
+function toast(t) {
+  const el = document.getElementById('toast');
+  el.textContent = t; el.classList.add('on');
+  clearTimeout(tt); tt = setTimeout(() => el.classList.remove('on'), 2600);
+}
+
+document.getElementById('grid').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-a]');
+  if (!b) return;
+  const c = ALL.find((x) => x.id === b.closest('.row').dataset.id);
+  if (!c) return;
+  const a = b.dataset.a;
+  if (a === 'like') { S.likes[c.id] = c.cat; toast(`Noté : plus de « ${c.cat} » dans les prochains tirages.`); }
+  if (a === 'nope') { S.nope[c.id] = c.cat; toast(`Noté : « ${c.n} » ne reviendra pas.`); }
+  if (a === 'known') { S.known[c.id] = c.cat; toast('Noté : on te proposera autre chose.'); }
+  save(); render(false);
+});
+for (const b of document.querySelectorAll('.seg button')) b.addEventListener('click', () => { S.mode = +b.dataset.mode; save(); render(); });
+document.getElementById('fr').addEventListener('change', (e) => { S.fr = e.target.checked; save(); render(); });
+document.getElementById('again').addEventListener('click', () => { S.roll++; save(); render(); });
+let armed = false;
+document.getElementById('reset').addEventListener('click', (e) => {
+  if (!armed) { armed = true; e.target.textContent = 'Sûr ? Clique encore pour tout effacer'; setTimeout(() => { armed = false; e.target.textContent = 'Tout remettre à zéro'; }, 4000); return; }
+  S = {mode:2, fr:false, roll:0, rollDay:today, likes:{}, nope:{}, known:{}};
+  armed = false; e.target.textContent = 'Tout remettre à zéro';
+  save(); render(); toast('Tout est remis à zéro.');
+});
+
+render();
+}
+</script>
+</body>
+</html>
