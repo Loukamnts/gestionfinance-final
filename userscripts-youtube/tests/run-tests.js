@@ -5,19 +5,14 @@
 
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const { webkit, devices } = require('playwright');
 
 const DIR = path.join(__dirname, '..');
-const SCRIPT_SB = fs.readFileSync(path.join(DIR, 'youtube-sponsorblock.user.js'), 'utf8');
 const SCRIPT_PIP = fs.readFileSync(path.join(DIR, 'youtube-pip.user.js'), 'utf8');
 const SCRIPT_ICONE = fs.readFileSync(path.join(DIR, 'youtube-icone-hd.user.js'), 'utf8');
 const SCRIPT_PUBS = fs.readFileSync(path.join(DIR, 'youtube-pubs-jeux.user.js'), 'utf8');
 
 const ID1 = 'dQw4w9WgXcQ';
-const ID2 = 'jNQXAC9IVRw';
-const ID3 = 'aqz-KE-bpKQ'; // réponse volontairement lente (test de course SPA)
-const CATEGORIES = ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'preview', 'music_offtopic', 'filler'];
 const SONDE_TT = 'TrustedHTML';
 // Les trois politiques CSP réellement envoyées par m.youtube.com (relevées le 09/12/2026)
 const NONCE = 'n0nceSimuleYT';
@@ -48,19 +43,6 @@ function injectionUserscripts(source) {
     }
   })();`;
 }
-const prefixe = (id) => crypto.createHash('sha256').update(id).digest('hex').slice(0, 4);
-
-const SEGMENTS = {
-  [ID1]: [
-    { segment: [1.0, 2.5], category: 'sponsor', actionType: 'skip', UUID: 'u-sponsor' },
-    { segment: [4.0, 20.0], category: 'selfpromo', actionType: 'skip', UUID: 'u-selfpromo' },
-    { segment: [25.0, 25.0], category: 'poi_highlight', actionType: 'poi', UUID: 'u-poi' },
-    { segment: [30.0, 35.0], category: 'sponsor', actionType: 'mute', UUID: 'u-mute' },
-  ],
-  [ID2]: [{ segment: [3.0, 9.0], category: 'interaction', actionType: 'skip', UUID: 'u-inter' }],
-  [ID3]: [{ segment: [3.0, 9.0], category: 'outro', actionType: 'skip', UUID: 'u-outro' }],
-};
-
 // --------------------------------------------------------------------------
 // Faux m.youtube.com
 // --------------------------------------------------------------------------
@@ -189,16 +171,10 @@ ${manifestHref ? `<link rel="manifest" href="${manifestHref}">` : ''}
 </body></html>`;
 }
 
-// Espion Media Session, posé AVANT les userscripts : enregistre le gestionnaire réellement actif
+// Collecte des violations CSP / Trusted Types, posée AVANT les userscripts
 const ESPION = `
-  window.__ms = {};
   window.__violations = [];
   document.addEventListener('securitypolicyviolation', (e) => window.__violations.push(e.violatedDirective + ' ' + e.blockedURI + ' ' + e.sample));
-  if (navigator.mediaSession) {
-    const proto = Object.getPrototypeOf(navigator.mediaSession);
-    const orig = proto.setActionHandler;
-    proto.setActionHandler = function (action, h) { window.__ms[action] = h; return orig.call(this, action, h); };
-  }
 `;
 // Faux gestionnaire de userscripts exposant GM.xmlHttpRequest.
 // Comme le vrai, il ignore CORS : la requête passe par Node (même serveur simulé que la page).
@@ -256,20 +232,10 @@ async function servir(urlTexte, manifestParDefaut, journal) {
     const img = pngPourUrl(url.pathname);
     return img ? png(img) : { status: 404, type: 'text/plain', corps: '' }; // sans CORS
   }
-  if (url.hostname === 'sponsor.ajay.app') {
-    const pre = url.pathname.split('/').pop();
-    journal.sb.push({ prefixe: pre, categories: url.searchParams.get('categories'), actionTypes: url.searchParams.get('actionTypes') });
-    const corps = Object.keys(SEGMENTS).filter((id) => prefixe(id) === pre)
-      .map((id) => ({ videoID: id, hash: crypto.createHash('sha256').update(id).digest('hex'), segments: SEGMENTS[id] }));
-    // Leurre : une autre vidéo partageant le préfixe
-    corps.push({ videoID: 'xxxxxxxxxxx', segments: [{ segment: [0, 30], category: 'sponsor', actionType: 'skip', UUID: 'leurre' }] });
-    if (pre === prefixe(ID3)) await pause(1500);
-    return { status: 200, type: 'application/json', corps: JSON.stringify(corps), cors: true };
-  }
   return null;
 }
 
-async function nouveauContexte(browser, { gm = true, manifest = null, scripts = [SCRIPT_SB, SCRIPT_PIP, SCRIPT_ICONE, SCRIPT_PUBS] } = {}) {
+async function nouveauContexte(browser, { gm = true, manifest = null, scripts = [SCRIPT_PIP, SCRIPT_ICONE, SCRIPT_PUBS] } = {}) {
   const context = await browser.newContext({ ...devices['iPhone 15'] });
   const journal = { sb: [], externes: [], erreurs: [], requetes: [], corsBloque: [] };
   await context.route('**/*', async (route) => {
@@ -313,209 +279,10 @@ const etatBouton = (page, sel) => page.evaluate((s) => {
   const r = b.getBoundingClientRect();
   return { visible: getComputedStyle(b).display !== 'none' && r.width > 0, texte: b.textContent };
 }, sel);
-const temps = (page) => page.evaluate(() => document.querySelector('video').currentTime);
-// Déplacement dans la vidéo, en attendant la fin du « seek » (comme un vrai glissement de la barre)
-const allerA = (page, t) => page.evaluate((t) => new Promise((ok) => {
-  const v = document.querySelector('video');
-  v.addEventListener('seeked', () => ok(), { once: true });
-  v.currentTime = t;
-  setTimeout(ok, 1000);
-}), t);
 
 // --------------------------------------------------------------------------
 // Tests
 // --------------------------------------------------------------------------
-async function testsSponsorBlock(browser) {
-  console.log('\n▶ SponsorBlock (manuel)');
-  // Sans le script pubs : sa fausse pub réutilise la même vidéo, qu'il enverrait à la fin
-  const { context, page, journal } = await nouveauContexte(browser, { gm: true, scripts: [SCRIPT_SB, SCRIPT_PIP, SCRIPT_ICONE] });
-  await page.goto(`https://m.youtube.com/watch?v=${ID1}`);
-  await attendre(page, () => document.querySelector('video').readyState >= 1, null, 8000);
-
-  // Requête en mode confidentialité
-  await attendre(page, () => true);
-  await pause(300);
-  const req = journal.sb[0] || {};
-  verifier(journal.sb.length === 1, 'une seule requête à l’API pour la vidéo', journal.sb);
-  verifier(req.prefixe === prefixe(ID1) && req.prefixe.length === 4, 'préfixe SHA-256 de 4 caractères', req.prefixe);
-  verifier(req.categories === JSON.stringify(CATEGORIES), 'paramètre categories', req.categories);
-  verifier(req.actionTypes === '["skip"]', 'paramètre actionTypes=["skip"]', req.actionTypes);
-  verifier((await page.evaluate(() => window.__gmAppels.filter((u) => u.includes('sponsor.ajay.app')).length)) === 1,
-    'requête faite via GM.xmlHttpRequest');
-
-  // Preuve que Trusted Types est bien appliqué sur la page simulée
-  const ttActif = await page.evaluate(() => {
-    let bloque = false;
-    try { document.createElement('div').innerHTML = '<b>sonde-tt</b>'; } catch { bloque = true; }
-    return bloque;
-  });
-  verifier(ttActif, 'la page simulée impose Trusted Types (innerHTML bloqué)');
-
-  verifier(!(await etatBouton(page, '#sb-passer')).visible, 'pas de bouton à t = 0');
-
-  // Sous-titres VTT
-  const piste = await page.evaluate(() => {
-    const t = Array.from(document.querySelector('video').textTracks).find((x) => x.label === 'SponsorBlock');
-    return t && { mode: t.mode, cues: Array.from(t.cues || [], (c) => [c.startTime, c.endTime, c.text]) };
-  });
-  verifier(piste && piste.cues.length === 2 && piste.cues[0][0] === 1 && piste.cues[0][1] === 2.5 &&
-    piste.cues[1][0] === 4 && piste.cues[1][1] === 20, 'piste VTT « SponsorBlock » avec 2 cues (poi/mute ignorés)', piste);
-  verifier(piste && piste.mode === 'hidden', 'sous-titre masqué en lecture intégrée', piste && piste.mode);
-
-  // Lecture réelle : le bouton apparaît puis disparaît au bon moment, sans saut automatique
-  await page.evaluate(() => {
-    // Espion : toute écriture de currentTime ou tout « seeking » pendant la lecture = saut automatique
-    window.__ecritures = [];
-    window.__seeking = 0;
-    const desc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
-    Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
-      configurable: true,
-      get() { return desc.get.call(this); },
-      set(t) { window.__ecritures.push(t); desc.set.call(this, t); },
-    });
-    document.querySelector('video').addEventListener('seeking', () => window.__seeking++);
-    window.__trace = [];
-    const v = document.querySelector('video');
-    let avant = null;
-    (function boucle() {
-      const b = document.querySelector('#sb-passer');
-      const vis = !!b && b.style.display !== 'none';
-      if (vis !== avant) { window.__trace.push({ vis, t: v.currentTime, texte: b && b.textContent }); avant = vis; }
-      if (!window.__stop) requestAnimationFrame(boucle);
-    })();
-  });
-  const lecture = await page.evaluate(() => document.querySelector('video').play().then(() => true, (e) => String(e)));
-  verifier(lecture === true, 'la vidéo simulée se lit', lecture);
-  const finie = await attendre(page, () => document.querySelector('video').currentTime >= 3.0, null, 10000);
-  verifier(finie, 'lecture jusqu’à 3 s');
-  await page.evaluate(() => { window.__stop = true; document.querySelector('video').pause(); });
-  const trace = await page.evaluate(() => window.__trace);
-  const app = trace.find((x) => x.vis);
-  const disp = app && trace.find((x) => !x.vis && x.t > app.t);
-  verifier(app && app.t >= 1.0 && app.t <= 1.35, 'bouton apparu au début du segment (≈ 1,0 s)', app);
-  verifier(app && app.texte === '⏭ Passer : Sponsor (2 s)', 'libellé « ⏭ Passer : Sponsor (2 s) »', app && app.texte);
-  verifier(disp && disp.t >= 2.15 && disp.t <= 2.6, 'bouton disparu à la fin du segment (≈ 2,5 s)', disp);
-  verifier(trace.filter((x) => x.vis).length === 1, 'bouton affiché une seule fois sur 0–3 s', trace);
-  const sauts = await page.evaluate(() => ({ ecritures: window.__ecritures, seeking: window.__seeking }));
-  verifier(sauts.ecritures.length === 0 && sauts.seeking === 0, 'aucun saut automatique pendant la lecture (ni écriture de currentTime, ni seeking)', sauts);
-
-  // Clic sur « Passer »
-  await allerA(page, 5);
-  verifier(await attendre(page, () => { const b = document.querySelector('#sb-passer'); return b && b.style.display !== 'none'; }),
-    'bouton affiché après un déplacement dans le segment 4–20 s');
-  verifier((await etatBouton(page, '#sb-passer')).texte === '⏭ Passer : Autopromo (16 s)', 'libellé « Autopromo (16 s) »',
-    (await etatBouton(page, '#sb-passer')).texte);
-  await page.tap('#sb-passer');
-  await pause(100);
-  verifier(Math.abs((await temps(page)) - 20) < 0.01, 'le tap saute exactement à la fin du segment (20 s)', await temps(page));
-  verifier(!(await etatBouton(page, '#sb-passer')).visible, 'bouton masqué après le saut');
-
-  // Pub en cours
-  await allerA(page, 6);
-  await attendre(page, () => document.querySelector('#sb-passer').style.display !== 'none');
-  await page.evaluate(() => document.querySelector('#movie_player').classList.add('ad-showing'));
-  verifier(await attendre(page, () => document.querySelector('#sb-passer').style.display === 'none', null, 1000),
-    'bouton masqué pendant une pub (.ad-showing)');
-  await allerA(page, 7);
-  await pause(400);
-  verifier(!(await etatBouton(page, '#sb-passer')).visible, 'toujours rien pendant la pub');
-  await page.evaluate(() => document.querySelector('#movie_player').classList.remove('ad-showing'));
-  verifier(await attendre(page, () => document.querySelector('#sb-passer').style.display !== 'none', null, 1000),
-    'bouton de retour après la pub');
-
-  // Plein écran natif simulé → sous-titre visible
-  await page.evaluate(() => {
-    const v = document.querySelector('video');
-    Object.defineProperty(v, 'webkitDisplayingFullscreen', { configurable: true, get: () => true });
-    v.dispatchEvent(new Event('webkitbeginfullscreen'));
-  });
-  verifier(await attendre(page, () => Array.from(document.querySelector('video').textTracks)
-    .find((x) => x.label === 'SponsorBlock').mode === 'showing', null, 1000), 'sous-titre affiché en plein écran natif');
-  await page.evaluate(() => {
-    const v = document.querySelector('video');
-    Object.defineProperty(v, 'webkitDisplayingFullscreen', { configurable: true, get: () => false });
-    v.dispatchEvent(new Event('webkitendfullscreen'));
-  });
-  verifier(await attendre(page, () => Array.from(document.querySelector('video').textTracks)
-    .find((x) => x.label === 'SponsorBlock').mode === 'hidden', null, 1000), 'sous-titre masqué en sortie de plein écran');
-
-  // Media Session : YouTube pose ses gestionnaires, les nôtres passent le segment
-  await page.evaluate(() => {
-    window.__yt = [];
-    navigator.mediaSession.setActionHandler('seekforward', (d) => window.__yt.push('seekforward'));
-    navigator.mediaSession.setActionHandler('nexttrack', () => window.__yt.push('nexttrack'));
-  });
-  await allerA(page, 8);
-  await pause(300);
-  await page.evaluate(() => window.__ms.seekforward({ action: 'seekforward' }));
-  verifier(Math.abs((await temps(page)) - 20) < 0.01 && (await page.evaluate(() => window.__yt.length)) === 0,
-    'Media Session « seekforward » pendant le segment → fin du segment', await temps(page));
-  await allerA(page, 10);
-  await pause(300);
-  await page.evaluate(() => window.__ms.nexttrack({ action: 'nexttrack' }));
-  verifier(Math.abs((await temps(page)) - 20) < 0.01 && (await page.evaluate(() => window.__yt.length)) === 0,
-    'Media Session « nexttrack » pendant le segment → fin du segment', await temps(page));
-  await allerA(page, 22);
-  await pause(300);
-  await page.evaluate(() => { window.__ms.seekforward({ action: 'seekforward' }); window.__ms.nexttrack({ action: 'nexttrack' }); });
-  verifier(JSON.stringify(await page.evaluate(() => window.__yt)) === '["seekforward","nexttrack"]' &&
-    Math.abs((await temps(page)) - 22) < 0.01, 'hors segment : gestionnaires de YouTube appelés (comportement normal)',
-  await page.evaluate(() => window.__yt));
-
-  // Navigation SPA : vidéo 3 (réponse lente) puis tout de suite vidéo 2
-  await page.evaluate((id) => { history.pushState({}, '', '/watch?v=' + id); window.dispatchEvent(new Event('yt-navigate-finish')); }, ID3);
-  await pause(150);
-  await page.evaluate((id) => { history.pushState({}, '', '/watch?v=' + id); window.dispatchEvent(new Event('yt-navigate-finish')); }, ID2);
-  verifier(await attendre(page, () => !document.querySelector('#sb-passer') || document.querySelector('#sb-passer').style.display === 'none', null, 500),
-    'SPA : bouton retiré au changement de vidéo');
-  await pause(2000); // la réponse lente de la vidéo 3 arrive après celle de la vidéo 2
-  verifier(journal.sb.some((r) => r.prefixe === prefixe(ID2)) && journal.sb.some((r) => r.prefixe === prefixe(ID3)),
-    'SPA : nouvelles requêtes pour chaque vidéo', journal.sb.map((r) => r.prefixe));
-  await allerA(page, 4);
-  verifier(await attendre(page, () => document.querySelector('#sb-passer').style.display !== 'none', null, 1000),
-    'SPA : segments de la nouvelle vidéo actifs');
-  verifier((await etatBouton(page, '#sb-passer')).texte === '⏭ Passer : Rappel abonnement (6 s)',
-    'SPA : la réponse tardive de l’ancienne vidéo est ignorée', (await etatBouton(page, '#sb-passer')).texte);
-  const cues2 = await page.evaluate(() => Array.from(Array.from(document.querySelector('video').textTracks)
-    .find((x) => x.label === 'SponsorBlock').cues, (c) => [c.startTime, c.endTime]));
-  verifier(JSON.stringify(cues2) === '[[3,9]]', 'SPA : sous-titres remplacés', cues2);
-  await page.tap('#sb-passer');
-  await pause(100);
-  verifier(Math.abs((await temps(page)) - 9) < 0.01, 'SPA : « Passer » saute à 9 s', await temps(page));
-
-  // Page sans vidéo
-  await page.evaluate(() => { history.pushState({}, '', '/'); window.dispatchEvent(new Event('yt-navigate-finish')); });
-  await allerA(page, 5);
-  await pause(400);
-  verifier(!(await etatBouton(page, '#sb-passer')).visible, 'aucun bouton hors page vidéo');
-
-  verifier((await page.evaluate(() => window.__violations.filter((v) => !v.includes('sonde-tt')))).length === 0, 'aucune violation CSP / Trusted Types',
-    await page.evaluate(() => window.__violations));
-  verifier(journal.erreurs.length === 0, 'aucune erreur ni avertissement console', journal.erreurs);
-  verifier(journal.externes.length === 0, 'aucune requête vers un autre domaine', journal.externes);
-  await context.close();
-}
-
-async function testsSponsorBlockSansGM(browser) {
-  console.log('\n▶ SponsorBlock sans GM (repli fetch) et sans gestionnaire YouTube');
-  const { context, page, journal } = await nouveauContexte(browser, { gm: false, scripts: [SCRIPT_SB] });
-  await page.goto(`https://m.youtube.com/watch?v=${ID1}`);
-  await attendre(page, () => document.querySelector('video').readyState >= 1, null, 8000);
-  await allerA(page, 5);
-  verifier(await attendre(page, () => { const b = document.querySelector('#sb-passer'); return b && b.style.display !== 'none'; }, null, 3000),
-    'segments chargés via fetch');
-  verifier(journal.sb.length === 1 && journal.sb[0].prefixe === prefixe(ID1), 'requête fetch avec le bon préfixe', journal.sb);
-  verifier((await page.evaluate(() => typeof window.__ms.seekforward)) === 'function', 'gestionnaire ⏩ posé pendant le segment');
-  await page.evaluate(() => window.__ms.seekforward({ action: 'seekforward' }));
-  verifier(Math.abs((await temps(page)) - 20) < 0.01, '⏩ saute le segment', await temps(page));
-  await pause(400);
-  verifier((await page.evaluate(() => window.__ms.nexttrack)) === null, 'hors segment : ⏭ rendu (null)');
-  await page.evaluate(() => window.__ms.seekforward({ action: 'seekforward', seekOffset: 5 }));
-  verifier(Math.abs((await temps(page)) - 25) < 0.01, 'hors segment : ⏩ avance normalement de 5 s', await temps(page));
-  verifier(journal.erreurs.length === 0, 'aucune erreur console', journal.erreurs);
-  await context.close();
-}
-
 async function testsPip(browser) {
   console.log('\n▶ PiP + lecture en arrière-plan');
   const { context, page, journal } = await nouveauContexte(browser, { scripts: [SCRIPT_PIP] });
@@ -671,10 +438,15 @@ async function testsIcone(browser) {
 }
 
 async function testsPubsJeux(browser) {
-  console.log('\n▶ Pubs restantes + jeux intégrés (avec les 4 scripts actifs)');
+  console.log('\n▶ Pubs restantes + jeux intégrés (avec les 3 scripts actifs)');
   const { context, page, journal } = await nouveauContexte(browser, {});
   await page.goto(`https://m.youtube.com/watch?v=${ID1}`);
   await attendre(page, () => document.querySelector('video').readyState >= 1, null, 8000);
+
+  const ttActif = await page.evaluate(() => {
+    try { document.createElement('div').innerHTML = '<b>sonde-tt</b>'; return false; } catch { return true; }
+  });
+  verifier(ttActif, 'la page simulée impose Trusted Types (innerHTML bloqué), comme m.youtube.com');
 
   // Faux flux YouTube (construit sans innerHTML : la page impose Trusted Types)
   await page.evaluate(() => {
@@ -719,7 +491,6 @@ async function testsPubsJeux(browser) {
   }, null, 2000);
   verifier(sautee, 'pub : coupée, accélérée, amenée à sa fin, bouton « Ignorer » touché',
     await page.evaluate(() => { const v = document.querySelector('video'); return { muted: v.muted, rate: v.playbackRate, t: v.currentTime, d: v.duration, ignorer: window.__ignorer }; }));
-  verifier(!(await etatBouton(page, '#sb-passer')).visible, 'pas de bouton SponsorBlock pendant la pub');
   await page.evaluate(() => {
     document.querySelector('#movie_player').classList.remove('ad-showing');
     document.querySelector('.ytp-ad-skip-button-modern').remove();
@@ -743,8 +514,6 @@ async function testsPubsJeux(browser) {
   const browser = await webkit.launch();
   console.log(`WebKit ${browser.version()} — appareil : iPhone 15 (${devices['iPhone 15'].viewport.width}×${devices['iPhone 15'].viewport.height})`);
   try {
-    await testsSponsorBlock(browser);
-    await testsSponsorBlockSansGM(browser);
     await testsPip(browser);
     await testsIcone(browser);
     await testsPubsJeux(browser);
