@@ -11,6 +11,7 @@ const DIR = path.join(__dirname, '..');
 const SCRIPT_PIP = fs.readFileSync(path.join(DIR, 'youtube-pip.user.js'), 'utf8');
 const SCRIPT_ICONE = fs.readFileSync(path.join(DIR, 'youtube-icone-hd.user.js'), 'utf8');
 const SCRIPT_PUBS = fs.readFileSync(path.join(DIR, 'youtube-pubs-jeux.user.js'), 'utf8');
+const SCRIPT_DIAG = fs.readFileSync(path.join(DIR, 'youtube-diagnostic.user.js'), 'utf8');
 
 const ID1 = 'dQw4w9WgXcQ';
 const SONDE_TT = 'TrustedHTML';
@@ -510,6 +511,45 @@ async function testsPubsJeux(browser) {
   await context.close();
 }
 
+async function testsDiagnostic(browser) {
+  console.log('\n▶ Diagnostic (avec les 4 scripts actifs)');
+  const { context, page, journal } = await nouveauContexte(browser, { scripts: [SCRIPT_PIP, SCRIPT_ICONE, SCRIPT_PUBS, SCRIPT_DIAG] });
+  await page.goto(`https://m.youtube.com/watch?v=${ID1}`);
+  await attendre(page, () => document.querySelector('video').readyState >= 1, null, 8000);
+  verifier(await attendre(page, () => /Script PiP : actif/.test((document.querySelector('#yt-diag pre') || {}).textContent || ''), null, 4000),
+    'panneau affiché, script PiP détecté');
+  // Tap PiP (API webkit simulée) → trace visible dans le rapport
+  await page.evaluate(() => {
+    const v = document.querySelector('video');
+    let mode = 'inline';
+    Object.defineProperty(v, 'webkitPresentationMode', { configurable: true, get: () => mode });
+    v.webkitSupportsPresentationMode = () => true;
+    v.webkitSetPresentationMode = (m) => { mode = m; };
+  });
+  await page.tap('#yt-pip-bouton');
+  // Pub simulée → trace du script pubs + historique
+  await page.evaluate(() => {
+    const p = document.querySelector('#movie_player');
+    const b = document.createElement('div'); b.className = 'ytp-ad-player-overlay'; p.append(b);
+    p.classList.add('ad-showing');
+  });
+  await pause(2500);
+  const r = await page.evaluate(() => document.querySelector('#yt-diag pre').textContent);
+  const attendus = ['Script PiP : actif — bouton affiché', 'PiP partie page : injectée', 'PiP dernier tap : ', 'webkitSetPresentationMode(picture-in-picture) → mode = picture-in-picture',
+    'Script pubs/jeux : actif — 2 règles CSS', 'Pubs dernière action : ', 'saut oui', 'Script icône : actif — 512x512 data:',
+    'Function() ici : ', 'ad-showing', 'div.ytp-ad-player-overlay'];
+  const manquants = attendus.filter((x) => !r.includes(x));
+  verifier(manquants.length === 0, 'rapport complet (scripts, trace PiP, trace pub, historique)', { manquants, rapport: r });
+  // Seule violation attendue : la sonde Function() du diagnostic, une seule fois
+  const sonde = (t) => /TrustedScript|evaluate a string/.test(t);
+  verifier(journal.erreurs.filter(sonde).length === 1 && journal.erreurs.filter((t) => !sonde(t)).length === 0,
+    'aucune erreur console (hors la sonde Function(), exécutée une seule fois)', journal.erreurs);
+  const viol = await page.evaluate(() => window.__violations);
+  verifier(viol.length <= 1 && viol.every((v) => /eval|trusted-types/.test(v)), 'aucune autre violation CSP', viol);
+  if (process.env.RAPPORT) console.log(r);
+  await context.close();
+}
+
 (async () => {
   const browser = await webkit.launch();
   console.log(`WebKit ${browser.version()} — appareil : iPhone 15 (${devices['iPhone 15'].viewport.width}×${devices['iPhone 15'].viewport.height})`);
@@ -517,6 +557,7 @@ async function testsPubsJeux(browser) {
     await testsPip(browser);
     await testsIcone(browser);
     await testsPubsJeux(browser);
+    await testsDiagnostic(browser);
   } finally {
     await browser.close();
   }

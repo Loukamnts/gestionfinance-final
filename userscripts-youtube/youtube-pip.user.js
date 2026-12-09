@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube PiP + lecture en arrière-plan
 // @namespace    yt-pip
-// @version      3.0
+// @version      3.1
 // @description  Ajoute un bouton « PiP » sur les vidéos YouTube et empêche la lecture de se mettre en pause quand tu quittes Safari.
 // @match        *://*.youtube.com/*
 // @exclude      *://music.youtube.com/*
@@ -130,23 +130,35 @@
     return v.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === v;
   }
 
-  async function basculerPip() {
+  // Trace lisible par le script de diagnostic (attribut sur <html>)
+  function tracer(msg) {
+    const t = new Date().toLocaleTimeString('fr-FR');
+    if (document.documentElement) document.documentElement.dataset.ytPipDernier = t + ' ' + msg;
+  }
+
+  function basculerPip() {
     const v = video();
-    if (!v) return;
+    if (!v) return tracer('aucune vidéo trouvée');
     autoriserPip(v);
     try {
       if (typeof v.webkitSetPresentationMode === 'function' &&
           (typeof v.webkitSupportsPresentationMode !== 'function' ||
            v.webkitSupportsPresentationMode('picture-in-picture'))) {
-        v.webkitSetPresentationMode(enPip(v) ? 'inline' : 'picture-in-picture');
+        const cible = enPip(v) ? 'inline' : 'picture-in-picture';
+        v.webkitSetPresentationMode(cible);
+        tracer('webkitSetPresentationMode(' + cible + ')');
+        setTimeout(() => tracer('webkitSetPresentationMode(' + cible + ') → mode = ' + v.webkitPresentationMode), 800);
       } else if (document.pictureInPictureElement) {
-        await document.exitPictureInPicture();
+        document.exitPictureInPicture().then(() => tracer('exitPictureInPicture OK'), (e) => tracer('exitPictureInPicture ERREUR ' + e.message));
       } else if (typeof v.requestPictureInPicture === 'function') {
-        await v.requestPictureInPicture();
+        tracer('requestPictureInPicture…');
+        v.requestPictureInPicture().then(() => tracer('requestPictureInPicture OK'), (e) => tracer('requestPictureInPicture ERREUR ' + e.message));
       } else {
-        console.warn(LOG, 'Picture-in-Picture non disponible');
+        tracer('PiP non disponible (webkitSupportsPresentationMode = ' +
+          (typeof v.webkitSupportsPresentationMode === 'function' ? v.webkitSupportsPresentationMode('picture-in-picture') : 'absent') + ')');
       }
     } catch (e) {
+      tracer('ERREUR ' + e.message);
       console.warn(LOG, e);
     }
   }
@@ -171,9 +183,19 @@
     const stop = (e) => e.stopPropagation();
     bouton.addEventListener('touchstart', stop, { passive: true });
     bouton.addEventListener('pointerdown', stop);
+    // iOS : on agit dès « touchend » (geste utilisateur valide), au cas où YouTube annulerait
+    // le « click » synthétique ; le click qui suit éventuellement est ignoré.
+    let dernierToucher = 0;
+    bouton.addEventListener('touchend', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dernierToucher = Date.now();
+      basculerPip();
+    });
     bouton.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (Date.now() - dernierToucher < 800) return;
       basculerPip(); // appelé directement dans le geste utilisateur (exigé par iOS)
     });
   }
