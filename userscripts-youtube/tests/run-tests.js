@@ -12,6 +12,7 @@ const DIR = path.join(__dirname, '..');
 const SCRIPT_SB = fs.readFileSync(path.join(DIR, 'youtube-sponsorblock.user.js'), 'utf8');
 const SCRIPT_PIP = fs.readFileSync(path.join(DIR, 'youtube-pip.user.js'), 'utf8');
 const SCRIPT_ICONE = fs.readFileSync(path.join(DIR, 'youtube-icone-hd.user.js'), 'utf8');
+const SCRIPT_PUBS = fs.readFileSync(path.join(DIR, 'youtube-pubs-jeux.user.js'), 'utf8');
 
 const ID1 = 'dQw4w9WgXcQ';
 const ID2 = 'jNQXAC9IVRw';
@@ -237,7 +238,7 @@ async function servir(urlTexte, manifestParDefaut, journal) {
   const url = new URL(urlTexte);
   const png = (corps) => ({ status: 200, type: 'image/png', corps });
   if (url.hostname === 'm.youtube.com') {
-    if (url.pathname === '/watch' || url.pathname === '/' || url.pathname.startsWith('/shorts/')) {
+    if (url.pathname === '/watch' || url.pathname === '/' || url.pathname.startsWith('/shorts/') || url.pathname.startsWith('/playables')) {
       const m = url.searchParams.get('manifest') || manifestParDefaut;
       return { status: 200, type: 'text/html; charset=utf-8', html: true,
         corps: pageHtml(m ? '/static/manifest-' + m + '.webmanifest' : null) };
@@ -268,7 +269,7 @@ async function servir(urlTexte, manifestParDefaut, journal) {
   return null;
 }
 
-async function nouveauContexte(browser, { gm = true, manifest = null, scripts = [SCRIPT_SB, SCRIPT_PIP, SCRIPT_ICONE] } = {}) {
+async function nouveauContexte(browser, { gm = true, manifest = null, scripts = [SCRIPT_SB, SCRIPT_PIP, SCRIPT_ICONE, SCRIPT_PUBS] } = {}) {
   const context = await browser.newContext({ ...devices['iPhone 15'] });
   const journal = { sb: [], externes: [], erreurs: [], requetes: [], corsBloque: [] };
   await context.route('**/*', async (route) => {
@@ -326,7 +327,8 @@ const allerA = (page, t) => page.evaluate((t) => new Promise((ok) => {
 // --------------------------------------------------------------------------
 async function testsSponsorBlock(browser) {
   console.log('\n▶ SponsorBlock (manuel)');
-  const { context, page, journal } = await nouveauContexte(browser, { gm: true });
+  // Sans le script pubs : sa fausse pub réutilise la même vidéo, qu'il enverrait à la fin
+  const { context, page, journal } = await nouveauContexte(browser, { gm: true, scripts: [SCRIPT_SB, SCRIPT_PIP, SCRIPT_ICONE] });
   await page.goto(`https://m.youtube.com/watch?v=${ID1}`);
   await attendre(page, () => document.querySelector('video').readyState >= 1, null, 8000);
 
@@ -668,6 +670,75 @@ async function testsIcone(browser) {
   }
 }
 
+async function testsPubsJeux(browser) {
+  console.log('\n▶ Pubs restantes + jeux intégrés (avec les 4 scripts actifs)');
+  const { context, page, journal } = await nouveauContexte(browser, {});
+  await page.goto(`https://m.youtube.com/watch?v=${ID1}`);
+  await attendre(page, () => document.querySelector('video').readyState >= 1, null, 8000);
+
+  // Faux flux YouTube (construit sans innerHTML : la page impose Trusted Types)
+  await page.evaluate(() => {
+    const el = (tag, attrs = {}, ...enfants) => {
+      const e = document.createElement(tag);
+      for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+      for (const c of enfants) e.append(c);
+      return e;
+    };
+    document.querySelector('.contenu').append(
+      el('ytm-rich-item-renderer', { id: 'video-normale' }, el('a', { href: '/watch?v=abcdefghijk' }, 'Une vidéo')),
+      el('ytm-rich-item-renderer', { id: 'carte-jeu' }, el('mini-game-card-view-model', {}, el('a', { href: '/playables/UgkxABC' }, 'Un jeu'))),
+      el('ytm-rich-section-renderer', { id: 'rayon-jeux' }, el('div', {}, el('h2', {}, 'Jeux intégrés'), el('mini-game-card-view-model', {}, 'jeu'))),
+      el('ytm-rich-section-renderer', { id: 'rayon-normal' }, el('a', { href: '/watch?v=zzzzzzzzzzz' }, 'Rayon Shorts')),
+      el('ytm-pivot-bar-item-renderer', { id: 'onglet-jeux' }, el('a', { href: '/playables' }, 'Jeux')),
+      el('ytm-pivot-bar-item-renderer', { id: 'onglet-accueil' }, el('a', { href: '/' }, 'Accueil')),
+      el('ytm-rich-item-renderer', { id: 'pub-flux' }, el('ad-slot-renderer', {}, 'Sponsorisé')),
+      el('ytm-promoted-sparkles-web-renderer', { id: 'pub-sparkles' }, 'Sponsorisé'),
+    );
+  });
+  await pause(200);
+  const vis = await page.evaluate(() => Object.fromEntries(['video-normale', 'carte-jeu', 'rayon-jeux', 'rayon-normal', 'onglet-jeux',
+    'onglet-accueil', 'pub-flux', 'pub-sparkles'].map((id) => [id, document.getElementById(id).getClientRects().length > 0])));
+  verifier(!vis['carte-jeu'] && !vis['rayon-jeux'] && !vis['onglet-jeux'], 'cartes, rayons et onglet « Jeux intégrés » masqués', vis);
+  verifier(!vis['pub-flux'] && !vis['pub-sparkles'], 'pubs du flux masquées', vis);
+  verifier(vis['video-normale'] && vis['rayon-normal'] && vis['onglet-accueil'], 'contenu normal toujours visible', vis);
+
+  // Pub vidéo dans le lecteur
+  await page.evaluate(() => {
+    const v = document.querySelector('video');
+    v.muted = false; v.playbackRate = 1.25;
+    window.__ignorer = 0;
+    const b = document.createElement('button');
+    b.className = 'ytp-ad-skip-button-modern'; b.textContent = 'Ignorer';
+    b.addEventListener('click', () => window.__ignorer++);
+    document.querySelector('#movie_player').append(b);
+    document.querySelector('#movie_player').classList.add('ad-showing');
+  });
+  const sautee = await attendre(page, () => {
+    const v = document.querySelector('video');
+    return v.muted && v.playbackRate >= 4 && v.currentTime >= v.duration - 0.3 && window.__ignorer > 0;
+  }, null, 2000);
+  verifier(sautee, 'pub : coupée, accélérée, amenée à sa fin, bouton « Ignorer » touché',
+    await page.evaluate(() => { const v = document.querySelector('video'); return { muted: v.muted, rate: v.playbackRate, t: v.currentTime, d: v.duration, ignorer: window.__ignorer }; }));
+  verifier(!(await etatBouton(page, '#sb-passer')).visible, 'pas de bouton SponsorBlock pendant la pub');
+  await page.evaluate(() => {
+    document.querySelector('#movie_player').classList.remove('ad-showing');
+    document.querySelector('.ytp-ad-skip-button-modern').remove();
+  });
+  verifier(await attendre(page, () => { const v = document.querySelector('video'); return !v.muted && v.playbackRate === 1.25; }, null, 2000),
+    'après la pub : son et vitesse d’origine restaurés',
+    await page.evaluate(() => { const v = document.querySelector('video'); return { muted: v.muted, rate: v.playbackRate }; }));
+  verifier((await page.evaluate(() => window.__violations.filter((v) => !v.includes('sonde-tt')))).length === 0, 'aucune violation CSP / Trusted Types',
+    await page.evaluate(() => window.__violations));
+  verifier(journal.erreurs.length === 0, 'aucune erreur console', journal.erreurs);
+
+  // Page « Jeux intégrés »
+  await page.goto('https://m.youtube.com/playables');
+  verifier(await attendre(page, () => location.pathname === '/', null, 3000), 'm.youtube.com/playables redirigé vers l’accueil', page.url());
+  await page.evaluate(() => { history.pushState({}, '', '/playables/UgkxABC'); window.dispatchEvent(new Event('yt-navigate-finish')); });
+  verifier(await attendre(page, () => location.pathname === '/', null, 3000), 'navigation SPA vers un jeu → accueil', page.url());
+  await context.close();
+}
+
 (async () => {
   const browser = await webkit.launch();
   console.log(`WebKit ${browser.version()} — appareil : iPhone 15 (${devices['iPhone 15'].viewport.width}×${devices['iPhone 15'].viewport.height})`);
@@ -676,6 +747,7 @@ async function testsIcone(browser) {
     await testsSponsorBlockSansGM(browser);
     await testsPip(browser);
     await testsIcone(browser);
+    await testsPubsJeux(browser);
   } finally {
     await browser.close();
   }
