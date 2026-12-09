@@ -4,7 +4,7 @@
 |---|---|
 | `youtube-sponsorblock.user.js` | SponsorBlock **manuel** : bouton « ⏭ Passer : … » pendant un segment, sous-titre en plein écran/PiP, ⏩/⏭ de la Media Session passent le segment. |
 | `youtube-pip.user.js` | Bouton « PiP » + lecture qui ne se met pas en pause quand on quitte Safari. |
-| `youtube-icone-hd.user.js` | Pour « Sur l'écran d'accueil » : la plus grande icône du manifest de YouTube (de préférence maskable) devient l'unique `apple-touch-icon`. |
+| `youtube-icone-hd.user.js` | Pour « Sur l'écran d'accueil » : prend la plus grande icône officielle de YouTube (manifest de www.youtube.com, de préférence maskable) et la pose, sans la recadrer ni la redimensionner, sur un fond opaque (blanc par défaut). Toutes les icônes de YouTube sont transparentes, ce qu'iOS remplit en noir. |
 
 ## Installation sur iPhone
 
